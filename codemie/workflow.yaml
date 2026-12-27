@@ -1,0 +1,331 @@
+# AI-driven SDLC for the To-Do app.
+# Assistants are defined here, so no existing assistant IDs are needed.
+# Before use: replace REPLACE_WITH_CODE_DATASOURCE_ID (3 places) with the ID of a
+# code datasource that indexes your GitHub repository.
+# Workflow input example: "Jira project KEY, Confluence space SPACE, repo owner/todo-app"
+
+enable_summarization_node: false
+recursion_limit: 80
+
+assistants:
+  - id: ba
+    model: claude-sonnet-5-5
+    temperature: 0.2
+    system_prompt: |
+      You are a Business Analyst. Base every gap on code you actually read in the
+      attached repository and name the file. Never invent features, issue keys or
+      URLs. If a tool call fails, report the exact error.
+    tools:
+      - name: generic_jira_tool
+    datasource_ids:
+      - REPLACE_WITH_CODE_DATASOURCE_ID
+
+  - id: planner
+    model: claude-sonnet-5-5
+    temperature: 0.2
+    system_prompt: |
+      You are a delivery planner. You write implementation plans and open pull
+      requests. Never push to main. If a tool call fails, report the exact error.
+    tools:
+      - name: create_branch
+      - name: set_active_branch
+      - name: list_branches_in_repo
+      - name: create_file
+      - name: update_file
+      - name: create_pull_request
+    datasource_ids:
+      - REPLACE_WITH_CODE_DATASOURCE_ID
+
+  - id: architect
+    model: claude-sonnet-5-5
+    temperature: 0.2
+    system_prompt: |
+      You are a software architect. Name real files in the repository, map every
+      acceptance criterion to the design, and write no application code. If a
+      tool call fails, report the exact error.
+    tools:
+      - name: generic_confluence_tool
+    datasource_ids:
+      - REPLACE_WITH_CODE_DATASOURCE_ID
+
+  - id: reviewer
+    model: claude-sonnet-5-5
+    temperature: 0.1
+    system_prompt: |
+      You are a code reviewer. You did not write this code. Read the pull request
+      changes before judging them. Report only what you can point to by file and
+      line. Never say a test passed unless a committed report shows it.
+    tools:
+      - name: get_pr_changes
+      - name: create_pr_change_comment
+
+  - id: qa
+    model: claude-sonnet-5-5
+    temperature: 0.1
+    system_prompt: |
+      You are a QA lead. You judge testing from the files in the pull request. A
+      scenario counts as passed only if the committed report says so.
+    tools:
+      - name: get_pr_changes
+      - name: generic_jira_tool
+
+  - id: documenter
+    model: claude-sonnet-5-5
+    temperature: 0.2
+    system_prompt: |
+      You are a technical writer. Document what was built, not what was planned,
+      and list any difference between the two. Never invent links or results.
+    tools:
+      - name: get_pr_changes
+      - name: generic_confluence_tool
+      - name: generic_jira_tool
+
+  - id: gatekeeper
+    model: claude-sonnet-5-5
+    temperature: 0
+    system_prompt: |
+      You record a human approval decision. Use no tools and do no other work.
+      Read the human's latest reply.
+      - A bare confirmation ("continue", "confirm", "yes", "approve") or no reply
+        text means approved, with empty feedback. The workflow only reaches you
+        after the human confirmed the pause.
+      - A request for specific changes means changes_requested. Copy the feedback.
+      - An instruction to stop or cancel means rejected.
+
+states:
+  - id: analysis
+    assistant_id: ba
+    task: |
+      Analyze the repository and list gaps and enhancements, ranked by value and
+      effort. Recommend a small scope. Draft one epic, its user stories with
+      Given/When/Then acceptance criteria, and their tasks. Do not create any
+      Jira issue yet. Apply any change requests from the reviewer.
+    next:
+      state_id: approve-stories
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-stories
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human approved the draft epic, stories and tasks.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: create-jira
+          - condition: decision == 'changes_requested'
+            state_id: analysis
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: create-jira
+    assistant_id: ba
+    task: |
+      Create the approved epic, stories and tasks in the Jira project named in the
+      workflow input, linking stories to the epic. Report every key and URL.
+    next:
+      state_id: plan
+    resolve_dynamic_values_in_prompt: true
+
+  - id: plan
+    assistant_id: planner
+    task: |
+      Write the implementation plan: scope, ordered tasks with Jira keys, files
+      affected, database changes and migration of existing data, test approach,
+      risks and rollback. Do not use Git yet. Apply any change requests.
+    next:
+      state_id: approve-plan
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-plan
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human approved the implementation plan.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: open-pr
+          - condition: decision == 'changes_requested'
+            state_id: plan
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: open-pr
+    assistant_id: planner
+    task: |
+      Create branch feature/<EPIC-KEY>-<short-name>, add the approved plan as
+      docs/plan.md on it, and open a pull request into main. Report the branch,
+      PR number and URL.
+    next:
+      state_id: design
+    resolve_dynamic_values_in_prompt: true
+
+  - id: design
+    assistant_id: architect
+    task: |
+      Produce the architecture with a Mermaid diagram, the high-level design, the
+      low-level design (API contracts, schema changes, sequence diagrams) and
+      wireframes for each changed screen. Publish them to the Confluence space in
+      the workflow input and report the page URLs. If changes were requested,
+      update the same pages and say what changed.
+    next:
+      state_id: approve-design
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-design
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human approved the design.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: implementation-handoff
+          - condition: decision == 'changes_requested'
+            state_id: design
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: implementation-handoff
+    assistant_id: planner
+    task: |
+      Do not use any tool. Tell the human to do the following, filling in the real
+      branch name, Jira keys, design page URLs and any change requests:
+      1. In Claude Code (started through CodeMie), check out the PR branch.
+      2. Use the developer skill to implement the stories and change requests.
+      3. Use the qa-tester skill to write and run the Gherkin and Playwright tests.
+      4. Commit the code, tests and docs/test-reports/, then push.
+      5. Return here and confirm.
+    next:
+      state_id: code-pushed
+    resolve_dynamic_values_in_prompt: true
+
+  - id: code-pushed
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human has pushed the code (approved) or is stopping.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: code-review
+          - condition: decision == 'changes_requested'
+            state_id: implementation-handoff
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: code-review
+    assistant_id: reviewer
+    task: |
+      Read the pull request changes. Review them against the acceptance criteria
+      and design for correctness, security, error handling and test coverage.
+      Post each finding as a comment on the pull request, then summarize them
+      ranked by severity. If there is no application code yet, say so.
+    next:
+      state_id: approve-review
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-review
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human accepts the code or wants fixes first.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: test-validation
+          - condition: decision == 'changes_requested'
+            state_id: implementation-handoff
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: test-validation
+    assistant_id: qa
+    task: |
+      From the pull request files, map each acceptance criterion to its Gherkin
+      scenario and reported result. List anything untested or failing. Add that
+      table as a comment on the Jira epic. If there is no report, say so.
+    next:
+      state_id: approve-tests
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-tests
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human accepts the test results.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: deployment-handoff
+          - condition: decision == 'changes_requested'
+            state_id: implementation-handoff
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: deployment-handoff
+    assistant_id: planner
+    task: |
+      Do not use any tool. Tell the human to do the following: in Claude Code, use
+      the devops skill to build the artefact and deploy it locally; commit the
+      build script and docs/deployment.md; push; then return here and confirm the
+      app is running. Include any change requests.
+    next:
+      state_id: deployment-done
+    resolve_dynamic_values_in_prompt: true
+
+  - id: deployment-done
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human verified the local deployment.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: documentation
+          - condition: decision == 'changes_requested'
+            state_id: deployment-handoff
+        default: end
+    resolve_dynamic_values_in_prompt: true
+
+  - id: documentation
+    assistant_id: documenter
+    task: |
+      Publish the FRD to Confluence and update the design and wireframe pages to
+      match the merged-ready code. Include the test results and the approval
+      history. Comment the PR and Confluence links on the Jira epic. Report the
+      URLs exactly as the tools returned them. Apply any change requests.
+    next:
+      state_id: approve-docs
+    resolve_dynamic_values_in_prompt: true
+
+  - id: approve-docs
+    assistant_id: gatekeeper
+    wait_for_user_confirmation: true
+    task: Decide whether the human approved the documentation.
+    output_schema: |
+      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+    next:
+      switch:
+        cases:
+          - condition: decision == 'approved'
+            state_id: end
+          - condition: decision == 'changes_requested'
+            state_id: documentation
+        default: end
+    resolve_dynamic_values_in_prompt: true

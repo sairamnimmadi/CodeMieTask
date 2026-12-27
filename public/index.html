@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>To-Do</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <h1>To-Do</h1>
+    <form id="add-form">
+      <input id="title" aria-label="New task" placeholder="What needs doing?" maxlength="200" required>
+      <button type="submit">Add</button>
+    </form>
+    <p id="error" role="alert" hidden></p>
+    <ul id="list" data-testid="todo-list"></ul>
+    <p id="empty" hidden>No tasks yet.</p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
