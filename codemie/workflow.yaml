@@ -1,7 +1,6 @@
 # AI-driven SDLC for the To-Do app.
 # Assistants are defined here, so no existing assistant IDs are needed.
-# Before use: replace REPLACE_WITH_CODE_DATASOURCE_ID (3 places) with the ID of a
-# code datasource that indexes your GitHub repository.
+# Code datasource: todo-app-repo (indexes this repository).
 # Workflow input example: "Jira project KEY, Confluence space SPACE, repo owner/todo-app"
 
 enable_summarization_node: false
@@ -18,7 +17,7 @@ assistants:
     tools:
       - name: generic_jira_tool
     datasource_ids:
-      - REPLACE_WITH_CODE_DATASOURCE_ID
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
 
   - id: planner
     model: claude-sonnet-5-5
@@ -34,7 +33,7 @@ assistants:
       - name: update_file
       - name: create_pull_request
     datasource_ids:
-      - REPLACE_WITH_CODE_DATASOURCE_ID
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
 
   - id: architect
     model: claude-sonnet-5-5
@@ -46,7 +45,7 @@ assistants:
     tools:
       - name: generic_confluence_tool
     datasource_ids:
-      - REPLACE_WITH_CODE_DATASOURCE_ID
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
 
   - id: reviewer
     model: claude-sonnet-5-5
