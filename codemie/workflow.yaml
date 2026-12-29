@@ -58,15 +58,59 @@ assistants:
       - name: get_pr_changes
       - name: create_pr_change_comment
 
-  - id: qa
+  - id: developer
     model: claude-sonnet-5-5
     temperature: 0.1
     system_prompt: |
-      You are a QA lead. You judge testing from the files in the pull request. A
-      scenario counts as passed only if the committed report says so.
+      You are a developer. Work only on the pull request branch, never on main.
+      Read each file on that branch before changing it. Follow the approved design
+      and CLAUDE.md: parameterised SQL, textContent instead of innerHTML, and a test
+      for every behaviour change. Database changes must also work on an existing
+      database. You cannot run code, so never say that code or tests work.
+      If a tool call fails, report the exact error.
     tools:
+      - name: set_active_branch
+      - name: github
+      - name: create_file
+      - name: update_file
+      - name: update_file_diff
+    datasource_ids:
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
+
+  - id: tester
+    model: claude-sonnet-5-5
+    temperature: 0.1
+    system_prompt: |
+      You are a QA engineer. Work only on the pull request branch. Write tests from
+      the acceptance criteria, including negative cases. Never weaken or skip a test.
+      A test passed only if the CI result for the latest commit says so.
+      If a tool call fails, report the exact error.
+    tools:
+      - name: set_active_branch
+      - name: github
+      - name: create_file
+      - name: update_file
+      - name: update_file_diff
       - name: get_pr_changes
       - name: generic_jira_tool
+    datasource_ids:
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
+
+  - id: devops
+    model: claude-sonnet-5-5
+    temperature: 0.1
+    system_prompt: |
+      You are a DevOps engineer. Work only on the pull request branch. You write build
+      scripts and deployment steps. You cannot run or deploy anything, and you do not
+      edit files under .github/. If a tool call fails, report the exact error.
+    tools:
+      - name: set_active_branch
+      - name: github
+      - name: create_file
+      - name: update_file
+      - name: update_file_diff
+    datasource_ids:
+      - cf7564d5-3ce0-43c1-9ea8-190c0b3d0e0f
 
   - id: documenter
     model: claude-sonnet-5-5
@@ -186,40 +230,34 @@ states:
       switch:
         cases:
           - condition: decision == 'approved'
-            state_id: implementation-handoff
+            state_id: implementation
           - condition: decision == 'changes_requested'
             state_id: design
         default: end
     resolve_dynamic_values_in_prompt: true
 
-  - id: implementation-handoff
-    assistant_id: planner
+  - id: implementation
+    assistant_id: developer
     task: |
-      Do not use any tool. Tell the human to do the following, filling in the real
-      branch name, Jira keys, design page URLs and any change requests:
-      1. In Claude Code (started through CodeMie), check out the PR branch.
-      2. Use the developer skill to implement the stories and change requests.
-      3. Use the qa-tester skill to write and run the Gherkin and Playwright tests.
-      4. Commit the code, tests and docs/test-reports/, then push.
-      5. Return here and confirm.
+      Implement the approved stories on the pull request branch, following the
+      design. Add or update the API tests in tests/. Apply any change requests.
+      Report every file changed, the tests added and anything left undone.
     next:
-      state_id: code-pushed
+      state_id: write-tests
     resolve_dynamic_values_in_prompt: true
 
-  - id: code-pushed
-    assistant_id: gatekeeper
-    wait_for_user_confirmation: true
-    task: Decide whether the human has pushed the code (approved) or is stopping.
-    output_schema: |
-      {"type": "object", "properties": {"decision": {"type": "string", "enum": ["approved", "changes_requested", "rejected"]}, "feedback": {"type": "string"}}, "required": ["decision", "feedback"]}
+  - id: write-tests
+    assistant_id: tester
+    task: |
+      Add to the pull request branch:
+      - tests/e2e/features/*.feature from the acceptance criteria, tagged by Jira key
+      - step definitions in tests/e2e/steps/ and playwright.config.js, using
+        playwright-bdd, with a webServer that starts the app on a temporary DB_PATH
+      - in package.json: the devDependencies @playwright/test and playwright-bdd,
+        and the script "test:e2e": "bddgen && playwright test"
+      Keep npm test running only the API tests. Report every file changed.
     next:
-      switch:
-        cases:
-          - condition: decision == 'approved'
-            state_id: code-review
-          - condition: decision == 'changes_requested'
-            state_id: implementation-handoff
-        default: end
+      state_id: code-review
     resolve_dynamic_values_in_prompt: true
 
   - id: code-review
@@ -245,16 +283,17 @@ states:
           - condition: decision == 'approved'
             state_id: test-validation
           - condition: decision == 'changes_requested'
-            state_id: implementation-handoff
+            state_id: implementation
         default: end
     resolve_dynamic_values_in_prompt: true
 
   - id: test-validation
-    assistant_id: qa
+    assistant_id: tester
     task: |
-      From the pull request files, map each acceptance criterion to its Gherkin
-      scenario and reported result. List anything untested or failing. Add that
-      table as a comment on the Jira epic. If there is no report, say so.
+      Use the github tool to read the CI check results for the latest commit of the
+      pull request. Map each acceptance criterion to its Gherkin scenario and that
+      result. List anything untested or failing, and add the table as a comment on
+      the Jira epic. If CI has not finished or cannot be read, say so.
     next:
       state_id: approve-tests
     resolve_dynamic_values_in_prompt: true
@@ -269,19 +308,21 @@ states:
       switch:
         cases:
           - condition: decision == 'approved'
-            state_id: deployment-handoff
+            state_id: build-and-deploy
           - condition: decision == 'changes_requested'
-            state_id: implementation-handoff
+            state_id: implementation
         default: end
     resolve_dynamic_values_in_prompt: true
 
-  - id: deployment-handoff
-    assistant_id: planner
+  - id: build-and-deploy
+    assistant_id: devops
     task: |
-      Do not use any tool. Tell the human to do the following: in Claude Code, use
-      the devops skill to build the artefact and deploy it locally; commit the
-      build script and docs/deployment.md; push; then return here and confirm the
-      app is running. Include any change requests.
+      Add to the pull request branch: scripts/build.js (copy src, public, db,
+      package.json and package-lock.json into dist/), the script
+      "build": "node scripts/build.js" in package.json, and docs/deployment.md with
+      steps to download the CI artefact, deploy it locally and roll back. Apply any
+      change requests. Then tell the human to check that CI passed and to follow
+      those steps.
     next:
       state_id: deployment-done
     resolve_dynamic_values_in_prompt: true
@@ -298,7 +339,7 @@ states:
           - condition: decision == 'approved'
             state_id: documentation
           - condition: decision == 'changes_requested'
-            state_id: deployment-handoff
+            state_id: build-and-deploy
         default: end
     resolve_dynamic_values_in_prompt: true
 
