@@ -1,6 +1,7 @@
 // Shared fixtures for the Gherkin step definitions.
 // `world` holds per-scenario state (a fresh object for every scenario).
-const { test: base, createBdd } = require('playwright-bdd');
+// Each step file calls createBdd(test) itself, so playwright-bdd can find the custom `test`.
+const { test: base } = require('playwright-bdd');
 
 const test = base.extend({
   world: async ({}, use) => {
@@ -16,6 +17,4 @@ const test = base.extend({
   },
 });
 
-const { Given, When, Then } = createBdd(test);
-
-module.exports = { test, Given, When, Then };
+module.exports = { test };
