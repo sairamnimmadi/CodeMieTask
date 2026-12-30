@@ -1,6 +1,13 @@
 const path = require('node:path');
 const express = require('express');
 
+// Accepts only a positive integer written in plain digits (no sign, decimal, exponent or leading zero).
+function parseId(raw) {
+  if (typeof raw !== 'string' || !/^[1-9][0-9]*$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
 function createApp(repo) {
   const app = express();
   app.use(express.json());
@@ -17,17 +24,21 @@ function createApp(repo) {
   });
 
   app.patch('/api/todos/:id', (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === null) return res.status(400).json({ error: 'invalid id' });
     const { completed } = req.body ?? {};
     if (typeof completed !== 'boolean') {
       return res.status(400).json({ error: 'completed must be true or false' });
     }
-    const todo = repo.setCompleted(Number(req.params.id) || 0, completed);
+    const todo = repo.setCompleted(id, completed);
     if (!todo) return res.status(404).json({ error: 'todo not found' });
     res.json(todo);
   });
 
   app.delete('/api/todos/:id', (req, res) => {
-    if (!repo.remove(Number(req.params.id) || 0)) {
+    const id = parseId(req.params.id);
+    if (id === null) return res.status(400).json({ error: 'invalid id' });
+    if (!repo.remove(id)) {
       return res.status(404).json({ error: 'todo not found' });
     }
     res.status(204).end();
