@@ -15,7 +15,7 @@ if (path.resolve(DB_PATH) === path.resolve(__dirname, 'data', 'todos.db')) {
 
 const testDir = defineBddConfig({
   features: 'tests/e2e/features/*.feature',
-  steps: 'tests/e2e/steps/*.js',
+  steps: ['tests/e2e/fixtures.js', 'tests/e2e/steps/*.js'],
 });
 
 module.exports = defineConfig({
