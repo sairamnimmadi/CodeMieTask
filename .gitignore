@@ -3,3 +3,6 @@ data/
 dist/
 .env
 .claude/settings.local.json
+.features-gen/
+playwright-report/
+test-results/
