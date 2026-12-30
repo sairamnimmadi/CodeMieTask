@@ -52,13 +52,18 @@ function expectedConfirmMessage(count) {
 // Clicks "Clear completed", answers the confirm dialog, and checks the dialog text.
 async function chooseClearCompleted(page, world, accept) {
   world.dialogMessage = null;
-  page.once('dialog', async (dialog) => {
-    world.dialogMessage = dialog.message();
-    if (accept) await dialog.accept();
-    else await dialog.dismiss();
+  world.deleteRequests = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'DELETE' && /\/api\/todos\/\d+/.test(req.url())) world.deleteRequests += 1;
   });
-  await page.locator('#clear-completed').click();
-  expect(world.dialogMessage, 'a confirmation dialog should have appeared')
+  const dialogShown = page.waitForEvent('dialog');
+  const clicking = page.locator('#clear-completed').click();
+  const dialog = await dialogShown;
+  world.dialogMessage = dialog.message();
+  if (accept) await dialog.accept();
+  else await dialog.dismiss();
+  await clicking;
+  expect(world.dialogMessage, 'the confirmation should name the number of completed tasks')
     .toBe(expectedConfirmMessage(world.completed));
 }
 
