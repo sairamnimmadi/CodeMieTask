@@ -1,6 +1,13 @@
 const path = require('node:path');
 const express = require('express');
 
+// Accepts only a positive integer written in plain digits (no sign, decimal, exponent or leading zero).
+function parseId(raw) {
+  if (typeof raw !== 'string' || !/^[1-9][0-9]*$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
 function createApp(repo) {
   const app = express();
   app.use(express.json());
@@ -17,17 +24,40 @@ function createApp(repo) {
   });
 
   app.patch('/api/todos/:id', (req, res) => {
-    const { completed } = req.body ?? {};
-    if (typeof completed !== 'boolean') {
-      return res.status(400).json({ error: 'completed must be true or false' });
+    const id = parseId(req.params.id);
+    if (id === null) return res.status(400).json({ error: 'invalid id' });
+    const body = req.body;
+    const isObject = body !== null && typeof body === 'object' && !Array.isArray(body);
+    const hasTitle = isObject && Object.hasOwn(body, 'title');
+    const hasCompleted = isObject && Object.hasOwn(body, 'completed');
+    if (!hasTitle && !hasCompleted) {
+      return res.status(400).json({ error: 'title or completed is required' });
     }
-    const todo = repo.setCompleted(Number(req.params.id) || 0, completed);
+
+    // Validate every provided field before touching the database, so one bad field rejects the whole request.
+    const changes = {};
+    if (hasTitle) {
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title || title.length > 200) {
+        return res.status(400).json({ error: 'title must be 1-200 characters' });
+      }
+      changes.title = title;
+    }
+    if (hasCompleted) {
+      if (typeof body.completed !== 'boolean') {
+        return res.status(400).json({ error: 'completed must be true or false' });
+      }
+      changes.completed = body.completed;
+    }
+    const todo = repo.update(id, changes);
     if (!todo) return res.status(404).json({ error: 'todo not found' });
     res.json(todo);
   });
 
   app.delete('/api/todos/:id', (req, res) => {
-    if (!repo.remove(Number(req.params.id) || 0)) {
+    const id = parseId(req.params.id);
+    if (id === null) return res.status(400).json({ error: 'invalid id' });
+    if (!repo.remove(id)) {
       return res.status(404).json({ error: 'todo not found' });
     }
     res.status(204).end();

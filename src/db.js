@@ -12,18 +12,27 @@ function createRepository(file = process.env.DB_PATH || DEFAULT_DB) {
 
   const toTodo = (row) => row && { ...row, completed: row.completed === 1 };
 
-  return {
+  const repo = {
     list: () => db.prepare('SELECT * FROM todos ORDER BY id DESC').all().map(toTodo),
     create: (title) =>
       toTodo(db.prepare('INSERT INTO todos (title) VALUES (?) RETURNING *').get(title)),
-    setCompleted: (id, completed) =>
+    // Updates only the fields that are provided, in one statement, so a request can't be half applied.
+    update: (id, { title, completed } = {}) =>
       toTodo(
-        db.prepare('UPDATE todos SET completed = ? WHERE id = ? RETURNING *')
-          .get(completed ? 1 : 0, id),
+        db.prepare(
+          'UPDATE todos SET title = COALESCE(?, title), completed = COALESCE(?, completed) WHERE id = ? RETURNING *',
+        ).get(
+          title === undefined ? null : title,
+          completed === undefined ? null : (completed ? 1 : 0),
+          id,
+        ),
       ),
+    setCompleted: (id, completed) => repo.update(id, { completed }),
     remove: (id) => db.prepare('DELETE FROM todos WHERE id = ?').run(id).changes > 0,
     close: () => db.close(),
   };
+
+  return repo;
 }
 
 module.exports = { createRepository };
