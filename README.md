@@ -9,9 +9,15 @@ Node.js 24 or later. SQLite is built into Node, so there is no database to insta
 ```bash
 npm install
 npm start      # http://localhost:3000
-npm test       # API tests
+npm test       # API and front-end logic tests
 ```
 Set `PORT` or `DB_PATH` to override the defaults (`3000`, `data/todos.db`).
+
+## Features
+- Add, complete and delete tasks.
+- Filter the list by All, Active or Completed. The filter is kept in the page only and resets to All on reload.
+- "N items left" shows how many tasks are not completed. It ignores the filter.
+- "Clear completed" deletes every completed task after a confirmation, including ones the current filter hides. It is disabled when no task is completed. If some deletes fail, the list is reloaded and the page reports how many could not be deleted.
 
 ## API
 | Method | Path | Body | Success |
@@ -24,9 +30,9 @@ Set `PORT` or `DB_PATH` to override the defaults (`3000`, `data/todos.db`).
 ## Layout
 ```
 src/             Express server and SQLite repository
-public/          Front end (HTML, CSS, JavaScript)
+public/          Front end (HTML, CSS, JavaScript; todo-logic.js holds the testable logic)
 db/schema.sql    Database script
-tests/           API tests
+tests/           API tests and front-end logic tests
 codemie/         CodeMie workflow definition, including its assistants
 docs/            Documents and approval log produced by the pipeline
 ```
