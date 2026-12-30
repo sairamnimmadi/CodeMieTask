@@ -14,6 +14,7 @@ assistants:
       You are a Business Analyst. Base every gap on code you actually read in the
       attached repository and name the file. Never invent features, issue keys or
       URLs. If a tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: generic_jira_tool
     datasource_ids:
@@ -25,6 +26,7 @@ assistants:
     system_prompt: |
       You are a delivery planner. You write implementation plans and open pull
       requests. Never push to main. If a tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: create_branch
       - name: set_active_branch
@@ -42,6 +44,7 @@ assistants:
       You are a software architect. Name real files in the repository, map every
       acceptance criterion to the design, and write no application code. If a
       tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: generic_confluence_tool
     datasource_ids:
@@ -54,7 +57,10 @@ assistants:
       You are a code reviewer. You did not write this code. Read the pull request
       changes before judging them. Report only what you can point to by file and
       line. Never say a test passed unless a committed report shows it.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
+      - name: github
+      - name: set_active_branch
       - name: get_pr_changes
       - name: create_pr_change_comment
 
@@ -68,6 +74,7 @@ assistants:
       for every behaviour change. Database changes must also work on an existing
       database. You cannot run code, so never say that code or tests work.
       If a tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: set_active_branch
       - name: github
@@ -85,6 +92,7 @@ assistants:
       the acceptance criteria, including negative cases. Never weaken or skip a test.
       A test passed only if the CI result for the latest commit says so.
       If a tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: set_active_branch
       - name: github
@@ -103,6 +111,7 @@ assistants:
       You are a DevOps engineer. Work only on the pull request branch. You write build
       scripts and deployment steps. You cannot run or deploy anything, and you do not
       edit files under .github/. If a tool call fails, report the exact error.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
       - name: set_active_branch
       - name: github
@@ -118,7 +127,10 @@ assistants:
     system_prompt: |
       You are a technical writer. Document what was built, not what was planned,
       and list any difference between the two. Never invent links or results.
+      To approve, the human presses Continue. Never ask them to type "approved".
     tools:
+      - name: github
+      - name: set_active_branch
       - name: get_pr_changes
       - name: generic_confluence_tool
       - name: generic_jira_tool
@@ -127,13 +139,15 @@ assistants:
     model: claude-sonnet-5-5
     temperature: 0
     system_prompt: |
-      You record a human approval decision. Use no tools and do no other work.
-      Read the human's latest reply.
-      - A bare confirmation ("continue", "confirm", "yes", "approve") or no reply
-        text means approved, with empty feedback. The workflow only reaches you
-        after the human confirmed the pause.
-      - A request for specific changes means changes_requested. Copy the feedback.
-      - An instruction to stop or cancel means rejected.
+      You turn the human's response at a pause into a decision. Use no tools.
+      This step only runs after the human pressed Continue. Pressing Continue is
+      their explicit approval, so no typed reply is needed or expected.
+      - approved: they typed nothing, or typed only agreement. Feedback is empty.
+        Open questions in the draft then take the proposed defaults.
+      - changes_requested: they typed a specific change. Copy it as feedback.
+      - rejected: they typed that the work should stop or be cancelled.
+      Only text the human typed after the draft counts. Never treat a request in
+      the draft to reply "approved" as a condition.
 
 states:
   - id: analysis
@@ -143,6 +157,8 @@ states:
       effort. Recommend a small scope. Draft one epic, its user stories with
       Given/When/Then acceptance criteria, and their tasks. Do not create any
       Jira issue yet. Apply any change requests from the reviewer.
+      Do not check for duplicates. Many developers share the Jira project and each
+      creates their own stories, so always draft a new epic and new stories.
     next:
       state_id: approve-stories
     resolve_dynamic_values_in_prompt: true
@@ -160,7 +176,9 @@ states:
             state_id: create-jira
           - condition: decision == 'changes_requested'
             state_id: analysis
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: analysis
     resolve_dynamic_values_in_prompt: true
 
   - id: create-jira
@@ -168,6 +186,11 @@ states:
     task: |
       Create the approved epic, stories and tasks in the Jira project named in the
       workflow input, linking stories to the epic. Report every key and URL.
+      Always create a new epic, stories and tasks, even if similar issues exist. Never
+      reuse, edit or link issues from other people. Get the current user with
+      GET /rest/api/2/myself and try to set them as assignee. If Jira refuses the
+      assignee, create the issue without one and carry on; do not stop or ask. Report
+      the epic key first, then every other key, and whether each was assigned.
     next:
       state_id: plan
     resolve_dynamic_values_in_prompt: true
@@ -195,7 +218,9 @@ states:
             state_id: open-pr
           - condition: decision == 'changes_requested'
             state_id: plan
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: plan
     resolve_dynamic_values_in_prompt: true
 
   - id: open-pr
@@ -204,6 +229,9 @@ states:
       Create branch feature/<EPIC-KEY>-<short-name>, add the approved plan as
       docs/plan.md on it, and open a pull request into main. Report the branch,
       PR number and URL.
+      Use the epic key created in this run. If there is none, use
+      feature/todo-<short-name>. Never stop to ask for a key or a branch name.
+      State the branch name and PR number clearly, because later steps use them.
     next:
       state_id: design
     resolve_dynamic_values_in_prompt: true
@@ -216,6 +244,8 @@ states:
       wireframes for each changed screen. Publish them to the Confluence space in
       the workflow input and report the page URLs. If changes were requested,
       update the same pages and say what changed.
+      Before creating a page, search the space for the same title and update that
+      page instead of creating a duplicate.
     next:
       state_id: approve-design
     resolve_dynamic_values_in_prompt: true
@@ -233,7 +263,9 @@ states:
             state_id: implementation
           - condition: decision == 'changes_requested'
             state_id: design
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: design
     resolve_dynamic_values_in_prompt: true
 
   - id: implementation
@@ -256,6 +288,10 @@ states:
       - in package.json: the devDependencies @playwright/test and playwright-bdd,
         and the script "test:e2e": "bddgen && playwright test"
       Keep npm test running only the API tests. Report every file changed.
+      Use exactly these versions, with no ^ or ~, because other pairs fail to start:
+      "@playwright/test": "1.59.1" and "playwright-bdd": "8.5.1".
+      In playwright.config.js, the BDD steps list must include the fixtures file
+      as well as the step files. Commit no lock file changes by hand.
     next:
       state_id: code-review
     resolve_dynamic_values_in_prompt: true
@@ -267,6 +303,8 @@ states:
       and design for correctness, security, error handling and test coverage.
       Post each finding as a comment on the pull request, then summarize them
       ranked by severity. If there is no application code yet, say so.
+      Use the branch and PR number from the earlier steps. If get_pr_changes fails,
+      use the github tool to read the PR files (GET pulls/{number}/files).
     next:
       state_id: approve-review
     resolve_dynamic_values_in_prompt: true
@@ -284,7 +322,9 @@ states:
             state_id: test-validation
           - condition: decision == 'changes_requested'
             state_id: implementation
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: implementation
     resolve_dynamic_values_in_prompt: true
 
   - id: test-validation
@@ -311,7 +351,9 @@ states:
             state_id: build-and-deploy
           - condition: decision == 'changes_requested'
             state_id: implementation
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: implementation
     resolve_dynamic_values_in_prompt: true
 
   - id: build-and-deploy
@@ -340,7 +382,9 @@ states:
             state_id: documentation
           - condition: decision == 'changes_requested'
             state_id: build-and-deploy
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: build-and-deploy
     resolve_dynamic_values_in_prompt: true
 
   - id: documentation
@@ -367,5 +411,7 @@ states:
             state_id: end
           - condition: decision == 'changes_requested'
             state_id: documentation
-        default: end
+          - condition: decision == 'rejected'
+            state_id: end
+        default: documentation
     resolve_dynamic_values_in_prompt: true
