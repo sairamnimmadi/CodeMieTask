@@ -9,3 +9,7 @@ li { display: flex; justify-content: space-between; align-items: center; gap: 8p
 label { display: flex; gap: 8px; overflow-wrap: anywhere; }
 li.done span { text-decoration: line-through; color: #888; }
 #error { color: #b00020; }
+#filters { display: flex; gap: 8px; margin: 16px 0; }
+#filters button[aria-pressed="true"] { background: #1a56db; color: #fff; border: 1px solid #1a56db; }
+.actions { display: flex; gap: 8px; }
+.edit-input { flex: 1; padding: 8px; }
