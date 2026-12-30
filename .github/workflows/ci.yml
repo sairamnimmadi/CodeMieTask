@@ -17,8 +17,10 @@ jobs:
       - name: Playwright tests
         if: hashFiles('playwright.config.js') != ''
         run: |
-          npx playwright install --with-deps chromium
-          npm run test:e2e
+          set -o pipefail
+          report() { echo "::error title=Playwright::$(tail -n 30 e2e.log | sed "s/%/%25/g" | awk '1' ORS='%0A')"; exit 1; }
+          npx playwright install --with-deps chromium 2>&1 | tee e2e.log || report
+          npm run test:e2e 2>&1 | tee e2e.log || report
       - name: Build
         run: npm run build --if-present
       - uses: actions/upload-artifact@v4
