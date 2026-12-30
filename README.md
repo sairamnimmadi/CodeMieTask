@@ -18,8 +18,22 @@ Set `PORT` or `DB_PATH` to override the defaults (`3000`, `data/todos.db`).
 |---|---|---|---|
 | GET | `/api/todos` | | 200, list |
 | POST | `/api/todos` | `{"title": "..."}` | 201 |
-| PATCH | `/api/todos/:id` | `{"completed": true}` | 200 |
+| PATCH | `/api/todos/:id` | `{"title": "..."}` and/or `{"completed": true}` | 200 |
 | DELETE | `/api/todos/:id` | | 204 |
+
+`PATCH` accepts `title` (a string of 1-200 characters after trimming), `completed` (true or false), or both. At least one is required. If any field is invalid the whole request is rejected and nothing is changed.
+
+Errors are returned as `{"error": "..."}`:
+
+| Status | Error | When |
+|---|---|---|
+| 400 | `invalid id` | `:id` on PATCH or DELETE is not a positive integer, for example `abc`, `0`, `-1` or `1.5` |
+| 400 | `title must be 1-200 characters` | `title` is missing on POST, or is not a string, is empty after trimming, or is over 200 characters |
+| 400 | `title or completed is required` | PATCH body has neither field |
+| 400 | `completed must be true or false` | PATCH `completed` is not a boolean |
+| 404 | `todo not found` | the id is valid but no todo has it |
+
+The web page can show All, Active or Completed tasks. The filter is applied in the browser and is not saved between page loads.
 
 ## Layout
 ```
