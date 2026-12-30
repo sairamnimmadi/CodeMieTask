@@ -26,11 +26,30 @@ function createApp(repo) {
   app.patch('/api/todos/:id', (req, res) => {
     const id = parseId(req.params.id);
     if (id === null) return res.status(400).json({ error: 'invalid id' });
-    const { completed } = req.body ?? {};
-    if (typeof completed !== 'boolean') {
-      return res.status(400).json({ error: 'completed must be true or false' });
+    const body = req.body;
+    const isObject = body !== null && typeof body === 'object' && !Array.isArray(body);
+    const hasTitle = isObject && Object.hasOwn(body, 'title');
+    const hasCompleted = isObject && Object.hasOwn(body, 'completed');
+    if (!hasTitle && !hasCompleted) {
+      return res.status(400).json({ error: 'title or completed is required' });
     }
-    const todo = repo.setCompleted(id, completed);
+
+    // Validate every provided field before touching the database, so one bad field rejects the whole request.
+    const changes = {};
+    if (hasTitle) {
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title || title.length > 200) {
+        return res.status(400).json({ error: 'title must be 1-200 characters' });
+      }
+      changes.title = title;
+    }
+    if (hasCompleted) {
+      if (typeof body.completed !== 'boolean') {
+        return res.status(400).json({ error: 'completed must be true or false' });
+      }
+      changes.completed = body.completed;
+    }
+    const todo = repo.update(id, changes);
     if (!todo) return res.status(404).json({ error: 'todo not found' });
     res.json(todo);
   });
